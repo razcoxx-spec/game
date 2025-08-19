@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zombie House Defender</title>
+    <script src="https://cdn.jsdelivr.net/npm/tone@14.7.58/build/Tone.js"></script>
+    <style>
+        body {
+            background: #1a202c;
+            color: #e2e8f0;
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1.5rem;
+            background: #2d3748;
+            padding: 2rem;
+            border-radius: 1.5rem;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.5);
+            max-width: 95%;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            color: #48bb78;
+            margin: 0;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);
+        }
+
+        .info-panel {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            font-size: 1.25rem;
+            font-weight: bold;
+            color: #9ae6b4;
+            padding: 0 1rem;
+        }
+        
+        #score-display, #level-display, #house-health-display {
+            display: inline-block;
+            background: #4a5568;
+            padding: 0.5rem 1rem;
+            border-radius: 0.75rem;
+            box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.2);
+            transition: all 0.3s ease;
+        }
+        
+        canvas {
+            background-color: #4a5568;
+            border: 4px solid #48bb78;
+            border-radius: 1rem;
+            box-shadow: 0 0 15px rgba(72, 187, 120, 0.7);
+            cursor: crosshair;
+            display: block;
+        }
+
+        .message-box {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.8);
+            border: 2px solid #e53e3e;
+            border-radius: 1rem;
+            padding: 2rem;
+            text-align: center;
+            color: #e53e3e;
+            display: none;
+            flex-direction: column;
+            gap: 1rem;
+            z-index: 10;
+            font-size: 1.5rem;
+            box-shadow: 0 0 20px rgba(229, 62, 62, 0.5);
+        }
+
+        .message-box.active {
+            display: flex;
+        }
+
+        .message-box h2 {
+            margin: 0;
+            font-size: 2.5rem;
+            color: #e53e3e;
+        }
+
+        .message-box button {
+            background: #48bb78;
+            color: #2d3748;
+            font-size: 1.2rem;
+            font-weight: bold;
+            padding: 0.75rem 1.5rem;
+            border: none;
+            border-radius: 0.75rem;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .message-box button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(72, 187, 120, 0.5);
+        }
+
+        .control-buttons {
+            display: flex;
+            gap: 1rem;
+        }
+
+        #start-button {
+            background: #48bb78;
+            color: #2d3748;
+            font-size: 1.2rem;
+            font-weight: bold;
+            padding: 0.75rem 2rem;
+            border: none;
+            border-radius: 0.75rem;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        
+        #start-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(72, 187, 120, 0.5);
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <h1>Zombie House Defender</h1>
+        <div class="info-panel">
+            <div id="score-display">Score: 0</div>
+            <div id="level-display">Level: 1</div>
+            <div id="house-health-display">House Health: 100</div>
+        </div>
+        <canvas id="gameCanvas"></canvas>
+        <button id="start-button">Start Game</button>
+    </div>
+
+    <div id="message-box" class="message-box">
+        <h2 id="message-title">Game Over!</h2>
+        <p id="final-score">Final Score: 0</p>
+        <button id="restart-button">Restart Game</button>
+    </div>
+
+    <script>
+        // --- Game Setup ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // UI elements
+        const scoreDisplay = document.getElementById('score-display');
+        const levelDisplay = document.getElementById('level-display');
+        const houseHealthDisplay = document.getElementById('house-health-display');
+        const startButton = document.getElementById('start-button');
+        const messageBox = document.getElementById('message-box');
+        const messageTitle = document.getElementById('message-title');
+        const finalScoreDisplay = document.getElementById('final-score');
+        const restartButton = document.getElementById('restart-button');
+
+        // Audio setup with Tone.js
+        // A simple synth for the bullet sound
+        const synth = new Tone.Synth({
+            oscillator: { type: 'square' },
+            envelope: {
+                attack: 0.01,
+                decay: 0.1,
+                sustain: 0.0,
+                release: 0.1
+            }
+        }).toDestination();
+
+        // A noise synth for zombie destruction sound
+        const noise = new Tone.NoiseSynth({
+            noise: { type: 'white' },
+            envelope: {
+                attack: 0.005,
+                decay: 0.1,
+                sustain: 0,
+                release: 0.1
+            }
+        }).toDestination();
+
+        // --- Game Variables ---
+        let gameLoopId;
+        let score = 0;
+        let gunLevel = 1;
+        let killsToNextLevel = 10;
+        let isGameOver = false;
+
+        // Player (turret)
+        const player = {
+            x: 0, // Will be set on resize
+            y: 0, // Will be set on resize
+            size: 20,
+            angle: 0,
+            gun: {
+                damage: 10,
+                fireRate: 200, // milliseconds
+            },
+        };
+        let lastShotTime = 0;
+
+        // House
+        const house = {
+            x: 0, // Will be set on resize
+            y: 50,
+            width: 150,
+            height: 75,
+            health: 100,
+            maxHealth: 100
+        };
+
+        // Zombies
+        const zombies = [];
+        let zombieSpawnRate = 1000; // milliseconds
+        let lastZombieSpawnTime = 0;
+        
+        // Zombie properties that scale with level
+        const zombieProps = {
+            baseSpeed: 0.5,
+            baseHealth: 20,
+            speedMultiplier: 0.1, // Speed increases by this per level
+            healthMultiplier: 5    // Health increases by this per level
+        };
+
+        // Bullets
+        const bullets = [];
+        const bulletSpeed = 7;
+
+        // Mouse position for aiming
+        let mouse = { x: 0, y: 0 };
+
+        // --- Game Functions ---
+
+        // Function to set canvas size and initial positions
+        function setupCanvas() {
+            canvas.width = window.innerWidth * 0.8;
+            canvas.height = window.innerHeight * 0.6;
+            player.x = canvas.width / 2;
+            player.y = canvas.height - 50;
+            house.x = (canvas.width - house.width) / 2;
+        }
+
+        // Handle mouse movement for aiming
+        function handleMouseMove(e) {
+            const rect = canvas.getBoundingClientRect();
+            mouse.x = e.clientX - rect.left;
+            mouse.y = e.clientY - rect.top;
+            
+            // Calculate the angle between the player and the mouse
+            player.angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+        }
+
+        // Handle click for shooting
+        function handleMouseDown() {
+            const now = Date.now();
+            if (now - lastShotTime > player.gun.fireRate) {
+                // Play a shooting sound
+                synth.triggerAttackRelease('C4', '8n');
+                
+                // Create a new bullet
+                const angle = player.angle;
+                const bullet = {
+                    x: player.x,
+                    y: player.y,
+                    size: 5,
+                    vx: Math.cos(angle) * bulletSpeed,
+                    vy: Math.sin(angle) * bulletSpeed,
+                    damage: player.gun.damage
+                };
+                bullets.push(bullet);
+                lastShotTime = now;
+            }
+        }
+
+        // Function to draw game objects
+        function draw() {
+            // Clear the canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw House
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(house.x, house.y, house.width, house.height);
+            ctx.fillStyle = '#64748b';
+            ctx.font = '50px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('🏠', house.x + house.width / 2, house.y + house.height / 2);
+
+            // Draw House Health Bar
+            const healthBarWidth = house.width;
+            const healthBarHeight = 10;
+            const healthBarX = house.x;
+            const healthBarY = house.y - healthBarHeight - 5;
+            
+            // Background of health bar
+            ctx.fillStyle = '#b91c1c';
+            ctx.fillRect(healthBarX, healthBarY, healthBarWidth, healthBarHeight);
+
+            // Foreground of health bar
+            const currentHealthWidth = (house.health / house.maxHealth) * healthBarWidth;
+            ctx.fillStyle = '#10b981';
+            ctx.fillRect(healthBarX, healthBarY, currentHealthWidth, healthBarHeight);
+
+            // Draw Player (Turret)
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            ctx.rotate(player.angle + Math.PI / 2); // Rotate to point towards the mouse
+            ctx.fillStyle = '#48bb78';
+            ctx.fillRect(-player.size / 2, -player.size / 2, player.size, player.size);
+            ctx.restore();
+
+            // Draw Bullets
+            ctx.fillStyle = '#fef08a';
+            bullets.forEach(bullet => {
+                ctx.beginPath();
+                ctx.arc(bullet.x, bullet.y, bullet.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Draw Zombies
+            zombies.forEach(zombie => {
+                ctx.font = '40px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('🧟', zombie.x, zombie.y);
+            });
+        }
+
+        // Function to update game logic
+        function update() {
+            if (isGameOver) return;
+
+            // Spawn zombies
+            const now = Date.now();
+            if (now - lastZombieSpawnTime > zombieSpawnRate) {
+                const zombieSpeed = zombieProps.baseSpeed + (gunLevel - 1) * zombieProps.speedMultiplier;
+                const zombieHealth = zombieProps.baseHealth + (gunLevel - 1) * zombieProps.healthMultiplier;
+                
+                // Create new zombie with random spawn position
+                zombies.push({
+                    x: Math.random() * canvas.width,
+                    y: 0,
+                    speed: zombieSpeed,
+                    health: zombieHealth
+                });
+                lastZombieSpawnTime = now;
+            }
+
+            // Update bullet positions and check for collisions
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const bullet = bullets[i];
+                bullet.x += bullet.vx;
+                bullet.y += bullet.vy;
+
+                // Check for collision with zombies
+                for (let j = zombies.length - 1; j >= 0; j--) {
+                    const zombie = zombies[j];
+                    
+                    const dx = bullet.x - zombie.x;
+                    const dy = bullet.y - zombie.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+
+                    if (distance < bullet.size + 15) { // Collision detected
+                        // Play a hit sound
+                        noise.triggerAttackRelease('8n');
+                        
+                        zombie.health -= bullet.damage;
+                        bullets.splice(i, 1); // Remove the bullet
+                        
+                        if (zombie.health <= 0) {
+                            score++;
+                            zombies.splice(j, 1); // Remove the zombie
+                            scoreDisplay.textContent = `Score: ${score}`;
+                            
+                            // Check for gun upgrade
+                            if (score > 0 && score % 10 === 0) {
+                                upgradeGun();
+                            }
+                        }
+                        break; // Exit inner loop after collision
+                    }
+                }
+
+                // Remove bullets that are off-screen
+                if (bullet.x < 0 || bullet.x > canvas.width || bullet.y < 0 || bullet.y > canvas.height) {
+                    bullets.splice(i, 1);
+                }
+            }
+
+            // Update zombie positions and check for house collision
+            for (let i = zombies.length - 1; i >= 0; i--) {
+                const zombie = zombies[i];
+                
+                // Move towards the house
+                const dx = house.x + house.width / 2 - zombie.x;
+                const dy = house.y + house.height / 2 - zombie.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                // Normalize the direction vector
+                const directionX = dx / distance;
+                const directionY = dy / distance;
+
+                zombie.x += directionX * zombie.speed;
+                zombie.y += directionY * zombie.speed;
+
+                // Check if the zombie reached the house
+                if (distance < 50) { // Collision with house
+                    house.health -= 5;
+                    houseHealthDisplay.textContent = `House Health: ${house.health}`;
+                    zombies.splice(i, 1); // Remove the zombie
+                    
+                    if (house.health <= 0) {
+                        endGame();
+                        return; // Stop further updates
+                    }
+                }
+            }
+        }
+
+        // Function to upgrade the gun
+        function upgradeGun() {
+            gunLevel++;
+            levelDisplay.textContent = `Level: ${gunLevel}`;
+            player.gun.damage += 5; // Increase damage
+            player.gun.fireRate = Math.max(50, player.gun.fireRate - 20); // Increase fire rate, with a min cap
+            
+            // Decrease zombie spawn rate to increase difficulty
+            zombieSpawnRate = Math.max(200, zombieSpawnRate - 50);
+        }
+
+        // Main game loop
+        function gameLoop() {
+            update();
+            draw();
+            gameLoopId = requestAnimationFrame(gameLoop);
+        }
+
+        // Function to start the game
+        function startGame() {
+            // Reset game state
+            isGameOver = false;
+            score = 0;
+            gunLevel = 1;
+            house.health = house.maxHealth;
+            zombies.length = 0;
+            bullets.length = 0;
+            zombieSpawnRate = 1000;
+            lastZombieSpawnTime = 0;
+            player.gun.damage = 10;
+            player.gun.fireRate = 200;
+            
+            // Update UI
+            scoreDisplay.textContent = 'Score: 0';
+            levelDisplay.textContent = 'Level: 1';
+            houseHealthDisplay.textContent = `House Health: ${house.health}`;
+            
+            // Hide the message box and start button
+            messageBox.classList.remove('active');
+            startButton.style.display = 'none';
+
+            // Start the game loop
+            gameLoop();
+        }
+
+        // Function to end the game
+        function endGame() {
+            isGameOver = true;
+            cancelAnimationFrame(gameLoopId);
+            
+            // Show the game over message
+            messageTitle.textContent = 'Game Over!';
+            finalScoreDisplay.textContent = `Your final score is: ${score}`;
+            messageBox.classList.add('active');
+        }
+        
+        // --- Event Listeners ---
+        window.addEventListener('load', setupCanvas);
+        window.addEventListener('resize', setupCanvas);
+        canvas.addEventListener('mousemove', handleMouseMove);
+        canvas.addEventListener('mousedown', handleMouseDown);
+        startButton.addEventListener('click', startGame);
+        restartButton.addEventListener('click', startGame);
+
+        // Initial setup
+        setupCanvas();
+    </script>
+</body>
+</html>
